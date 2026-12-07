@@ -1,11 +1,39 @@
 # Podcast AdSkip
 
-Personal Android podcast finder/player with **cloud AI ad-skip**.
+An Android podcast player that **finds the ads in each episode with AI and skips them automatically**. A React Native (Expo) app talks to a Python FastAPI service that transcribes episodes with Whisper, labels ad segments with an LLM, and returns a cached "skip map" the player follows, even with the screen off and in Android Auto.
 
-- **Mobile:** Expo SDK 57 (TypeScript) — search (Apple iTunes), subscribe (RSS `feedUrl` + enclosure), play with auto-seek over ad segments
-- **API:** Python FastAPI — OpenRouter Whisper `openai/whisper-large-v3-turbo` (`verbose_json` segments) → cheap OpenRouter chat labels → skip-map cached by episode GUID (SQLite). Client seeks; **no FFmpeg rewrite** in v1. Audio **>25 MB is ffmpeg-chunked** before STT (OpenRouter multipart limit).
+A personal project with 72 commits and 60 merged pull requests.
 
-Design notes: [`docs/RECOMMENDATION.md`](docs/RECOMMENDATION.md)
+## Highlights
+
+- **AI ad detection pipeline:** Whisper speech-to-text with segment timestamps → LLM ad labeling → merged, filtered skip map cached per episode in SQLite. Long episodes are split with ffmpeg; a second pass checks low-speech gaps for missed ads.
+- **Same-bytes guarantee:** podcasts insert different ads per download, so the app analyzes the exact file it plays (client upload) and only skips on that verified local copy, never on a stream.
+- **Native Android playback:** a custom Expo module wraps a Media3 `MediaLibraryService`, so skipping runs natively in the background and the app works in **Android Auto**.
+- **Full podcast app:** iTunes search, Apple top-200 charts, subscribe by RSS URL or OPML import, queue with per-show auto-add, background feed refresh, played state and progress, show notes and chapters.
+- **Learning from feedback:** "Report bad skip" reviews the reported window and learns per-show notes (for example, not treating a show's own brand as an ad).
+- **Tested:** pytest suite for the API (mocked, no paid calls), Jest for the app, TypeScript typecheck.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  A[Expo app<br/>React Native + TypeScript] -- "GET /v1/skip-map/{guid}" --> B[FastAPI service]
+  A -- "upload downloaded audio" --> B
+  B -- "Whisper STT<br/>(segment timestamps)" --> C[OpenRouter]
+  B -- "ad labeling (LLM)" --> C
+  B <--> D[(SQLite<br/>skip-map cache)]
+  A --> E[Media3 service<br/>native skip + Android Auto]
+```
+
+## Tech stack
+
+| Part | Stack |
+|---|---|
+| Mobile | Expo SDK 57, React Native, TypeScript, Expo Router, custom native module (Kotlin, Media3), `expo-audio` fallback, Jest |
+| API | Python, FastAPI, SQLite, ffmpeg, OpenRouter (Whisper `whisper-large-v3-turbo` + chat models), pytest, Docker |
+| Builds | EAS (sideloadable Android APK) |
+
+More detail: [design notes](docs/RECOMMENDATION.md), [client upload design](docs/CLIENT_UPLOAD_DESIGN.md).
 
 ---
 
@@ -13,9 +41,10 @@ Design notes: [`docs/RECOMMENDATION.md`](docs/RECOMMENDATION.md)
 
 ```
 podcast-adskip/
-├── apps/mobile/          # Expo app (Search, Library, Player)
-├── services/api/         # FastAPI skip-map service
-├── docs/RECOMMENDATION.md
+├── apps/mobile/          # Expo app (Library, Search, Queue, Now Playing, Settings)
+│   └── modules/podcast-auto/   # native Media3 playback + Android Auto
+├── services/api/         # FastAPI skip-map service + tests
+├── docs/                 # design notes, debugging write-ups, testing guide
 └── README.md
 ```
 
@@ -111,9 +140,11 @@ npx expo start
 
 Screens:
 
-1. **Search** — iTunes podcast search → Subscribe  
-2. **Library** — subscriptions → open show → RSS episodes  
-3. **Player** — play/pause/seek, **Auto-skip ads** toggle, **Prepare ad-skip** (calls API)
+1. **Library**: subscriptions → open a show → RSS episodes, show notes, per-show settings
+2. **Search**: iTunes podcast search, Apple top charts, subscribe by RSS feed URL
+3. **Queue**: what plays next, with per-show auto-add
+4. **Now Playing**: play/pause/seek, chapters, **Auto-skip ads** toggle, **Prepare ad-skip**, report a bad skip
+5. **Settings**: API URL and key, ad detection on/off, OPML import, background refresh, cache and downloads, playback event log
 
 ### Playback
 
